@@ -291,7 +291,7 @@ curl -X PUT http://localhost:8000/api/v1/clinics/1/channels \
 Automated tests run against a real PostgreSQL 16 test database (Gemini, Telegram, and Meta HTTP calls are mocked so no real API credentials are required):
 
 ```powershell
-$env:TEST_DATABASE_URL = "postgresql+psycopg2://postgres:testpass@localhost:5433/dental_receptionist_test"
+$env:TEST_DATABASE_URL = "postgresql+psycopg2://postgres:<YOUR_PASSWORD>@localhost:5432/dental_receptionist_test"
 pytest -v
 ```
 
@@ -299,6 +299,7 @@ pytest -v
 
 ## Known Limitations
 
+- **Clinic contact details:** The `clinics` table does not yet store `phone`, `email`, or `address` columns, so Telegram `/contact` currently displays clinic hours and closed days only.
 - **API key management:** Provisioned once at clinic creation; key rotation/revocation endpoints are not implemented.
 - **WhatsApp policies:** Only free-form replies within Meta's 24-hour customer service window are implemented; pre-approved message templates for business-initiated notifications are not implemented.
 - **Media messages:** Only text messages are processed on Telegram and WhatsApp; image/audio messages receive a friendly text-only notice.
