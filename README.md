@@ -22,6 +22,7 @@ Small dental clinics often miss patient calls and juggle appointments across mes
 - **Strict tenant isolation** — SHA-256 hashed clinic API keys (`X-API-Key`), separate platform admin key (`X-Platform-Admin-Key`), and composite foreign keys in PostgreSQL.
 - **Telegram Bot API integration** — clinic-specific deep links (`?start=<clinic-slug>`), webhook secret verification, and `update_id` deduplication.
 - **WhatsApp Cloud API integration** — Meta `GET` challenge verification, `X-Hub-Signature-256` HMAC validation, multi-clinic `phone_number_id` routing, and `wamid` deduplication.
+- **Docker Compose deployment** — non-root Python 3.12 container, PostgreSQL 16 with persistent volume, health checks, and automatic startup migrations.
 
 ---
 
@@ -37,6 +38,7 @@ Small dental clinics often miss patient calls and juggle appointments across mes
 | AI Provider | Google Gemini API (`google-genai` SDK) |
 | Messaging | Telegram Bot API, Meta WhatsApp Cloud API (`httpx`) |
 | Testing | Pytest |
+| Deployment | Docker, Docker Compose |
 
 ---
 
@@ -154,7 +156,45 @@ Optional until enabling channels: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`,
 
 ---
 
-## Local Setup & Fresh Clone Commands
+## Why I Built It This Way
+
+- **Modular monolith over microservices:** For a multi-clinic receptionist, one well-structured FastAPI codebase is simpler to reason about, deploy, and test while keeping clear boundaries between `api/`, `services/`, `ai/`, and `integrations/`.
+- **Platform-independent chatbot core:** `ChatbotService` contains zero Telegram, WhatsApp, or FastAPI imports. Adding WhatsApp (or web chat later) only requires a thin adapter implementing `MessagingAdapter`.
+- **LLM for understanding only, never for database writes:** Google Gemini (`google-genai`) returns structured JSON (`ParsedPatientIntent`) validated by Pydantic. Python enforces clinic rules, explicit confirmation, and ownership checks—preventing hallucinated prices, slots, or accidental bookings.
+- **Database-level safety over Python-only checks:** Python availability checks alone fail under concurrent requests. PostgreSQL's `btree_gist` exclusion constraint (`ex_appointments_no_overlap`) guarantees zero overlapping dentist bookings atomically, and composite foreign keys guarantee an appointment can never mix records across clinics.
+- **Hashed API keys & secret separation:** Clinic API keys (`X-API-Key`) are stored only as SHA-256 hashes and returned once on creation. Platform admin keys (`X-Platform-Admin-Key`) and webhook secrets are kept strictly separate and compared with `hmac.compare_digest`.
+- **Persistent state & idempotency in PostgreSQL (no Redis):** Storing `conversation_sessions`, `processed_telegram_updates`, and `processed_whatsapp_messages` in PostgreSQL keeps the stack minimal while surviving restarts and preventing duplicate webhook execution.
+- **Docker Compose with internal DB network:** Running `alembic upgrade head` once in `entrypoint.sh` after PostgreSQL passes `pg_isready` ensures one-command reproducible setup without exposing port `5432` publicly or racing migrations across workers.
+
+---
+
+## Docker Compose Setup (Recommended)
+
+```bash
+# 1. Clone the repository and enter it
+git clone <YOUR_REPO_URL>
+cd ClinicBot
+
+# 2. Create your local .env from the template and set strong secrets
+cp .env.example .env
+
+# 3. Build and start PostgreSQL 16 + FastAPI (runs `alembic upgrade head` automatically)
+docker compose up -d --build
+
+# 4. Verify both services are healthy
+docker compose ps
+curl http://localhost:8000/health
+
+# 5. Seed Smile Dental and City Dental (idempotent; safe to run multiple times)
+docker compose exec app python -m app.database.seed
+
+# 6. Stop services (preserves the postgres_data volume)
+docker compose stop
+```
+
+> **Note:** `docker-compose.yml` overrides `DATABASE_URL` inside the container to connect to `db:5432` on the internal bridge network, so PostgreSQL is not exposed on your host and won't conflict with any local PostgreSQL instance on port `5432`.
+
+## Local Setup (Without Docker)
 
 ```bash
 # 1. Clone the repository and enter it
@@ -311,5 +351,7 @@ pytest -v
 ## Security Considerations
 
 - Never commit `.env` or share API keys, bot tokens, app secrets, or DB passwords.
+- PostgreSQL in `docker-compose.yml` is bound to an internal bridge network and is not exposed on the host.
+- The container runs as a non-root user (`appuser`).
 - Clinic API keys are hashed with SHA-256 and compared in constant time (`hmac.compare_digest`).
 - Set `DEBUG=false` and `ENVIRONMENT=production` in production deployments.

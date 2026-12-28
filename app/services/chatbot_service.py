@@ -125,8 +125,42 @@ class ChatbotService:
         # 3. Continue an active workflow if the user is supplying missing details.
         active_workflow = state.get("workflow")
         if parsed.intent == ChatIntent.BOOK_APPOINTMENT or (
-            active_workflow == "book" and self._has_booking_fields(parsed)
+            active_workflow == "book"
+            and parsed.intent
+            not in (
+                ChatIntent.RESCHEDULE_APPOINTMENT,
+                ChatIntent.CANCEL_APPOINTMENT,
+            )
         ):
+            # If the user explicitly declines during an active booking draft, clear it.
+            if (
+                active_workflow == "book"
+                and parsed.intent != ChatIntent.BOOK_APPOINTMENT
+                and parsed.confirmation == ConfirmationIntent.DECLINE
+            ):
+                conversation_service.clear_state(db, session)
+                return ChatbotResponse(
+                    reply="Okay, I have cancelled that booking request. Let me know if you need anything else.",
+                    status="cancelled_draft",
+                )
+
+            # Fallback for bare-name replies (e.g. "Piyush Tanwani") when Gemini
+            # returns intent="unknown" and patient_name=None while collecting the name.
+            if (
+                active_workflow == "book"
+                and state.get("service_id")
+                and state.get("appointment_date")
+                and state.get("appointment_time")
+                and not state.get("patient_name")
+                and not parsed.patient_name
+                and not self._has_booking_fields(parsed)
+                and parsed.intent == ChatIntent.UNKNOWN
+                and parsed.confirmation == ConfirmationIntent.NONE
+            ):
+                candidate_name = request.message.strip()
+                if 1 <= len(candidate_name) <= 120 and not candidate_name.startswith("/"):
+                    parsed = parsed.model_copy(update={"patient_name": candidate_name})
+
             return self._handle_booking_flow(
                 db,
                 session=session,

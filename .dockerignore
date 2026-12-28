@@ -1,0 +1,33 @@
+# Git & VCS
+.git
+.gitignore
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Tests & docs (not needed in runtime image)
+tests/
+README.md
+*.md
+*.db
+*.sqlite3
+*.log
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

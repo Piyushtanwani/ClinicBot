@@ -474,3 +474,67 @@ def test_gemini_api_failure_and_invalid_json_handled_gracefully() -> None:
         conversation_state={},
     )
     assert parsed_bad.intent == ChatIntent.UNKNOWN
+
+
+def test_bare_name_reply_continues_active_booking_without_reset(db_and_clinics) -> None:
+    """Regression test: bare name after service/date/time must show confirmation summary."""
+    sess, _, refs = db_and_clinics
+    monday = _next_weekday(0, 10, 0)
+    ai = FakeGeminiAI(
+        [
+            # Turn 1: Hinglish date + time without service
+            ParsedPatientIntent(
+                intent=ChatIntent.BOOK_APPOINTMENT,
+                appointment_date=monday.date().isoformat(),
+                appointment_time="10:00",
+            ),
+            # Turn 2: Service only -> bot asks for full name
+            ParsedPatientIntent(
+                intent=ChatIntent.BOOK_APPOINTMENT,
+                service_name="checkup",
+            ),
+            # Turn 3: Bare name where Gemini returns intent=unknown, patient_name=None
+            ParsedPatientIntent(intent=ChatIntent.UNKNOWN),
+            # Turn 4: Explicit confirmation books appointment
+            ParsedPatientIntent(
+                intent=ChatIntent.UNKNOWN,
+                confirmation=ConfirmationIntent.CONFIRM,
+            ),
+        ]
+    )
+    bot = ChatbotService(ai)  # type: ignore[arg-type]
+
+    def send(msg: str):
+        return bot.handle_message(
+            sess,
+            ChatbotRequest(
+                clinic_id=refs["smile"].id,
+                platform="telegram",
+                external_user_id="reg_user_1",
+                message=msg,
+            ),
+        )
+
+    r1 = send("mujhe kal subha 10 baje ki appointment chahiye")
+    assert r1.status == "collecting_info"
+    assert "which service" in r1.reply.lower()
+
+    r2 = send("checkup")
+    assert r2.status == "collecting_info"
+    assert "full name" in r2.reply.lower()
+
+    r3 = send("Piyush Tanwani")
+    assert r3.status == "awaiting_confirmation"
+    assert "Piyush Tanwani" in r3.reply
+    assert "Checkup" in r3.reply
+    assert "10:00" in r3.reply
+    assert "300.00" in r3.reply
+    assert "Welcome to" not in r3.reply
+    # Must NOT create appointment before explicit confirmation
+    assert sess.scalars(select(Appointment)).all() == []
+
+    r4 = send("Yes, confirm")
+    assert r4.status == "completed"
+    assert r4.action == "booked"
+    assert len(sess.scalars(select(Appointment)).all()) == 1
+
